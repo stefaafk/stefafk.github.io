@@ -19,70 +19,82 @@ small a{color:#9cf}
 <main>
 <h1>Zgadnij rok</h1>
 <p id="stan"></p>
-<div id="okno"><canvas id="mapa" width="2400" height="1200"></canvas></div>
+<div id="okno"><canvas id="mapa" width="3600" height="1800"></canvas></div>
 <button id="plus">Przybliż +</button><button id="minus">Oddal −</button>
-<div id="rok">1500</div>
-<input id="suwak" type="range" min="800" max="2026" value="1500" aria-label="Rok">
+<div id="rok">1950</div>
+<input id="suwak" type="range" min="1886" max="2019" value="1950" aria-label="Rok">
 <p id="wynik"></p>
 <button id="ok" disabled>Zgaduję</button>
-<p><small>Granice są przybliżone. Dane: <a href="https://github.com/aourednik/historical-basemaps">historical-basemaps</a> (GPL-3.0)</small></p>
+<p><small>Dane: <a href="https://icr.ethz.ch/data/cshapes/">CShapes 2.0</a>, ETH Zürich (Schvitz i in. 2022), CC BY-NC-SA 4.0, granice uproszczone</small></p>
 </main>
 <script>
-const DANE = "https://raw.githubusercontent.com/aourednik/historical-basemaps/2bc211ee968eef5706857a171e68c199ae47c80f/geojson/world_";
-const LATA = [1000,1200,1300,1400,1492,1530,1600,1650,1700,1715,1783,1800,1815,1880,1900,1914,1920,1930,1938,1945,1960,1994,2010];
 const $ = id => document.getElementById(id);
 const ctx = $("mapa").getContext("2d");
-let pula, runda, punkty, cel, zoom = 1;
+let DANE, pula, runda, punkty, cel, zoom = 1;
 
-function rysuj(geo){
-  ctx.clearRect(0,0,2400,1200);
-  for (const f of geo.features){
-    const g = f.geometry; if (!g) continue;
-    const nazwa = f.properties.NAME;
-    let h = 0; for (const c of nazwa || "") h = (h*31 + c.charCodeAt(0)) % 360;
-    ctx.fillStyle = nazwa ? `hsl(${h} 55% 68%)` : "#d8d3c4";
-    const czesci = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
-    for (const wielokat of czesci){
-      ctx.beginPath();
-      for (const pierscien of wielokat){
-        pierscien.forEach(([x,y],i) => ctx[i ? "lineTo" : "moveTo"]((x+180)*2400/360, (90-y)*1200/180));
-        ctx.closePath();
-      }
-      ctx.fill("evenodd");
-      ctx.strokeStyle = "#334"; ctx.lineWidth = 0.8; ctx.stroke();
+const widoczne = rok => DANE.kraje.filter(k => k[0] <= rok + "-07-01" && k[1] >= rok + "-07-01");
+const uklad = rok => widoczne(rok).map(k => DANE.kraje.indexOf(k)).join();
+
+function punktyLuku(i){
+  return i >= 0 ? DANE.arcs[i] : [...DANE.arcs[~i]].reverse();
+}
+
+function rysuj(rok){
+  ctx.clearRect(0,0,3600,1800);
+  // szary podkład: ląd, który w danym roku nie należał do żadnego państwa na mapie
+  for (const k of widoczne(2019)) maluj(k[3], "#d8d3c4", false);
+  for (const [, , wlasciciel, wielokaty] of widoczne(rok))
+    maluj(wielokaty, `hsl(${(wlasciciel * 137) % 360} 55% 68%)`, true);
+}
+
+function maluj(wielokaty, kolor, ramka){
+  ctx.fillStyle = kolor;
+  for (const wielokat of wielokaty){
+    ctx.beginPath();
+    for (const pierscien of wielokat){
+      pierscien.flatMap(punktyLuku).forEach(([x,y],i) => ctx[i ? "lineTo" : "moveTo"]((x+180)*10, (90-y)*10));
+      ctx.closePath();
     }
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "#223"; ctx.lineWidth = 1;
+    if (ramka) ctx.stroke();
   }
 }
 
 async function nowaRunda(){
   $("ok").disabled = true; $("wynik").textContent = "";
   $("stan").textContent = "Ładuję mapę…";
-  cel = pula[runda];
   try {
-    const odp = await fetch(DANE + cel + ".geojson");
-    if (!odp.ok) throw new Error(odp.status);
-    rysuj(await odp.json());
+    if (!DANE){
+      const odp = await fetch("mapy.json");
+      if (!odp.ok) throw new Error(odp.status);
+      DANE = await odp.json();
+    }
   } catch (e) {
-    $("stan").textContent = "Nie udało się pobrać mapy.";
+    $("stan").textContent = "Brak pliku mapy.json. Wgraj go obok index.html.";
     $("ok").textContent = "Spróbuj ponownie"; $("ok").onclick = nowaRunda; $("ok").disabled = false;
     return;
   }
+  cel = pula[runda];
+  rysuj(cel);
   $("stan").textContent = `Runda ${runda+1}/5 · Punkty: ${punkty}`;
   $("ok").textContent = "Zgaduję"; $("ok").onclick = sprawdz; $("ok").disabled = false;
 }
 
 function sprawdz(){
-  const roznica = Math.abs($("suwak").value - cel);
-  const p = Math.round(1000 * Math.exp(-roznica/100));
+  const strzal = +$("suwak").value;
+  // lata z identyczną mapą liczą się jako trafione
+  const roznica = uklad(strzal) === uklad(cel) ? 0 : Math.abs(strzal - cel);
+  const p = Math.round(1000 * Math.exp(-roznica/25));
   punkty += p; runda++;
-  $("wynik").textContent = `To rok ${cel}. Pomyłka o ${roznica} lat, +${p} pkt.`;
+  $("wynik").textContent = roznica ? `To rok ${cel}. Pomyłka o ${roznica} lat, +${p} pkt.` : `Trafione! Ta mapa pasuje do roku ${strzal} (wylosowany: ${cel}), +${p} pkt.`;
   $("stan").textContent = `Runda ${runda}/5 · Punkty: ${punkty}`;
   $("ok").textContent = runda < 5 ? "Dalej" : "Zagraj jeszcze raz";
   $("ok").onclick = runda < 5 ? nowaRunda : start;
 }
 
 function start(){
-  pula = [...LATA].sort(() => Math.random() - 0.5).slice(0,5);
+  pula = Array.from({length:5}, () => 1886 + Math.floor(Math.random()*134));
   runda = 0; punkty = 0; nowaRunda();
 }
 function przybliz(k){ zoom = Math.min(6, Math.max(1, zoom*k)); $("mapa").style.width = zoom*100 + "%"; }
